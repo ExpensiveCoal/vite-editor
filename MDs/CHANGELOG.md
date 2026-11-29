@@ -1,7 +1,19 @@
 
 # Changelog
 
-VITE is now a functional CLI text editor. You can type multiple lines of text and save them to a file. Editing existing text is not supported yet.
+VITE is a functional CLI text editor. You can type multiple lines of text, move across then and save them to a file.
+Editing existing text is not supported yet and get back to a already typed line.
+
+## [0.5.0] - 2026-11-29
+
+### Added
+- Added the ability to navigate through lines of text using the left and right arrow keys.
+
+### Known Bugs
+- Cursor movement becomes incorrect when trying to navigate back to the previous line using the left arrow key.
+
+### Changed
+- Changed error handling in main.rs for a cleaner one.
 
 ## [0.4.0] - 2026-11-28
 

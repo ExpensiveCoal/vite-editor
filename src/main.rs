@@ -9,23 +9,16 @@ fn main() -> Result<(), std::io::Error> {
     let args: Vec<String> = env::args().collect();
 
     // Check if an argument was provided
-    let filename: &String = match args.get(1) {
-        Some(filename) => filename,
-        None => {
-            println!("Please select a file to edit.");
-            return Ok(());
-        }
-    };
+    let Some(filename) = args.get(1) else {
+        println!("Please select a file to edit");
+        return Ok(());
+    }; 
 
     // Create the path from the user's arguments
     let path: &Path = Path::new(filename);
     
-    match editor::editor(path) {
-        Ok(_) => {}
-        
-        Err(message) => {
-            println!("{}", message);
-        }
+    if let Err(message) = editor::editor(path) {
+        println!("{}", message)
     }
 
     Ok(())
