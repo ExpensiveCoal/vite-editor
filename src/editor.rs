@@ -1,100 +1,127 @@
-use std::{io::{Stdout, stdout}, path::{Path, PathBuf}};
-use crossterm::{
-    cursor::{ MoveLeft, MoveRight, MoveTo, MoveToColumn},
-    event::{self, Event, KeyCode, KeyModifiers, EnableMouseCapture, DisableMouseCapture},
-    execute,
-    terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
+
+use std::{
+    io::{self, Stdout, Write},
+    path::{Path, PathBuf}
 };
 
-pub fn editor(path: &Path) -> Result<(), std::io::Error> {
-    // Put the CLI in raw mode
+use crossterm::{
+    cursor::{MoveTo, Show},
+    event::{
+        self,
+        Event,
+        KeyCode,
+        KeyModifiers,
+        EnableMouseCapture,
+        DisableMouseCapture,
+    },
+    execute,
+    queue,
+    style::Print,
+    terminal::{
+        Clear,
+        ClearType,
+        disable_raw_mode,
+        enable_raw_mode,
+        size,
+    },
+};
+
+pub fn editor(path: &Path) -> Result<(), io::Error> {
     enable_raw_mode()?;
 
-    // Clear the CLI
-    execute!(
-        std::io::stdout(),
-        Clear(ClearType::All),
-        MoveTo(0, 0),
-        EnableMouseCapture
-    )?;
+    let mut stdout = io::stdout();
 
-    // Print the head of the editor
-    print_head(path)?;
+    let result = (|| {
+        execute!(
+            stdout,
+            Clear(ClearType::All),
+            MoveTo(0, 0),
+            EnableMouseCapture,
+            Show
+        )?;
 
-    // Sart the editor 
-    editor_loop(path, String::new())?;
+        print_head(path)?;
 
-    execute!(
-        std::io::stdout(),
-        DisableMouseCapture
-    )?;
+        let text = vec![String::new()];
 
-    // Restore normal terminal mode
-    disable_raw_mode()?;
+        editor_loop(path, text, &mut stdout)
+    })();
+
+    // Always restore terminal settings, even if the editor returns an error.
+    let restore_result = execute!(
+        stdout,
+        DisableMouseCapture,
+        Show,
+        MoveTo(0, 0)
+    );
+
+    let raw_mode_result = disable_raw_mode();
+
+    result?;
+    restore_result?;
+    raw_mode_result?;
 
     Ok(())
 }
 
+fn print_head(path: &Path) -> Result<(), io::Error> {
+    let display_path: PathBuf = path
+        .canonicalize()
+        .unwrap_or_else(|_| path.to_path_buf());
 
-fn print_head(path: &Path ) -> Result<(), std::io::Error> {
-    // Tries to get the full file path
-    let display_path: PathBuf = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let path_string: String = display_path.display().to_string();
+    let path_string = display_path.display().to_string();
 
-    print!("{}", path_string);
-
-    execute!(
-        stdout(),
-        MoveTo(0, 1)
-    )?;
-
-    print!("{}", "#".repeat(path_string.chars().count()));
+    let mut stdout = io::stdout();
 
     execute!(
-        stdout(),
+        stdout,
+        MoveTo(0, 0),
+        Print(&path_string),
+        MoveTo(0, 1),
+        Print("#".repeat(path_string.chars().count())),
         MoveTo(0, 2)
     )?;
 
     Ok(())
 }
 
+fn editor_loop(
+    path: &Path,
+    mut text: Vec<String>,
+    stdout: &mut Stdout,
+) -> Result<(), io::Error> {
 
-fn editor_loop(path: &Path, mut text: String) -> Result<(), std::io::Error> {
-    let mut stdout: Stdout = std::io::stdout();
-    let mut mouse_string_position: usize = 0;
-    let mut mouse_colum_position_max: usize = 0;
+    let mut cursor_x: usize = 0;
+    let mut cursor_y: usize = 0;
 
     loop {
-        // Execute if a key is pressed
         if let Event::Key(key) = event::read()? {
-            // Execute if control key was pressed
+
+            // Handle CTRL shortcuts.
             if key.modifiers.contains(KeyModifiers::CONTROL) {
-
                 match key.code {
-                    // Leave editor without saving
-                    KeyCode::Char('x') => {
-                        // Clear the CLI
-                        execute!(
-                            std::io::stdout(),
-                            Clear(ClearType::All),
-                            MoveTo(0, 0)
-                        )?;
 
+                    // Exit without saving.
+                    KeyCode::Char('x') => {
                         break;
                     }
 
-                    // Leave editor and save
+                    // Save and exit.
                     KeyCode::Char('o') => {
-                        crate::save::save(path, text)?;
+                        let final_text = text.join("\n");
 
-                        // Clear the CLI
+                        crate::save::save(path, final_text)?;
+
                         execute!(
-                            std::io::stdout(),
+                            stdout,
                             Clear(ClearType::All),
-                            MoveTo(0, 0)
+                            MoveTo(0, 0),
+                            Print(format!(
+                                "Successfully saved: {}",
+                                path.display()
+                            ))
                         )?;
 
-                        print!("successfully saved: {}", path.display());
                         break;
                     }
 
@@ -103,77 +130,147 @@ fn editor_loop(path: &Path, mut text: String) -> Result<(), std::io::Error> {
             }
 
             match key.code {
-                // Check if a char was pressed
+
+                // Insert a character.
                 KeyCode::Char(c) => {
-                    // Put it in the string
-                    text.push(c);
-                    // Print the char in the CLI
-                    print!("{}", c);
-                    // Update the CLI
-                    execute!(
-                        stdout
-                    )?;
+                    let line = &mut text[cursor_y];
 
-                    mouse_colum_position_max += 1;
-                    mouse_string_position += 1;   
+                    line.insert(cursor_x, c);
+
+                    cursor_x += c.len_utf8();
                 }
 
+                // Create a new line.
                 KeyCode::Enter => {
-                    // Create a new line
-                    text.push('\n');
+                    let remaining = text[cursor_y].split_off(cursor_x);
 
-                    // Move cursor to a new line
-                    execute!(
-                        stdout,
-                        MoveToColumn(0),
-                        crossterm::cursor::MoveDown(1)
-                    )?;
+                    cursor_y += 1;
+                    cursor_x = 0;
 
-                    mouse_colum_position_max = 0;
-                    mouse_string_position += 1;
+                    text.insert(cursor_y, remaining);
                 }
 
+                // Delete a character or merge lines.
                 KeyCode::Backspace => {
-                    // Delete last char
-                    if mouse_string_position > 0 {
-                        text.remove(mouse_string_position -1);
-                        execute!(
-                            stdout,
-                            MoveLeft(1),
-                            crossterm::style::Print(" "),
-                            MoveLeft(1)
-                        )?;
 
-                        mouse_string_position -= 1;
-                        mouse_colum_position_max -= 1;   
+                    if cursor_x > 0 {
+                        let previous_char = text[cursor_y][..cursor_x]
+                            .char_indices()
+                            .last()
+                            .map(|(index, _)| index)
+                            .unwrap();
+
+                        text[cursor_y].remove(previous_char);
+
+                        cursor_x = previous_char;
+
+                    } else if cursor_y > 0 {
+
+                        let current_line = text.remove(cursor_y);
+
+                        cursor_y -= 1;
+                        cursor_x = text[cursor_y].len();
+
+                        text[cursor_y].push_str(&current_line);
                     }
                 }
 
+                // Move left.
                 KeyCode::Left => {
-                    if mouse_string_position > 0 {
-                        execute!(
-                        stdout,
-                        MoveLeft(1)
-                        )?;
+                    if cursor_x > 0 {
+                        cursor_x = text[cursor_y][..cursor_x]
+                            .char_indices()
+                            .last()
+                            .map(|(index, _)| index)
+                            .unwrap();
 
-                        mouse_string_position -= 1;
+                    } else if cursor_y > 0 {
+                        cursor_y -= 1;
+                        cursor_x = text[cursor_y].len();
                     }
                 }
 
+                // Move right.
                 KeyCode::Right => {
-                    if mouse_string_position <= mouse_colum_position_max {
-                        execute!(
-                            stdout,
-                            MoveRight(1)
-                        )?;
+                    if cursor_x < text[cursor_y].len() {
+                        cursor_x += text[cursor_y][cursor_x..]
+                            .chars()
+                            .next()
+                            .unwrap()
+                            .len_utf8();
 
-                        mouse_string_position += 1;
+                    } else if cursor_y + 1 < text.len() {
+                        cursor_y += 1;
+                        cursor_x = 0;
                     }
                 }
+
+                // Move up.
+                KeyCode::Up => {
+                    if cursor_y > 0 {
+                        cursor_y -= 1;
+                        cursor_x = cursor_x.min(text[cursor_y].len());
+                    }
+                }
+
+                // Move down.
+                KeyCode::Down => {
+                    if cursor_y + 1 < text.len() {
+                        cursor_y += 1;
+                        cursor_x = cursor_x.min(text[cursor_y].len());
+                    }
+                }
+
                 _ => {}
             }
+
+            // Redraw the editor.
+            redraw(
+                stdout,
+                &text,
+                cursor_x,
+                cursor_y,
+            )?;
         }
     }
+
+    Ok(())
+}
+
+fn redraw(
+    stdout: &mut Stdout,
+    text: &[String],
+    cursor_x: usize,
+    cursor_y: usize,
+) -> Result<(), io::Error> {
+
+    let (_, terminal_height) = size()?;
+
+    // Build the complete text display.
+    let display_text = text.join("\r\n");
+
+    // Clear the editing area and redraw.
+    queue!(
+        stdout,
+        MoveTo(0, 2),
+        Clear(ClearType::FromCursorDown),
+        Print(&display_text),
+    )?;
+
+    // Keep the cursor inside the visible terminal area.
+    let screen_y = (cursor_y + 2).min(
+        terminal_height.saturating_sub(1) as usize
+    );
+
+    queue!(
+        stdout,
+        MoveTo(
+            cursor_x as u16,
+            screen_y as u16
+        )
+    )?;
+
+    stdout.flush()?;
 
     Ok(())
 }
